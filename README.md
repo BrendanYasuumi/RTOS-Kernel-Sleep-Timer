@@ -17,3 +17,19 @@ python3 tools/run_ram_test.py
 The test uses STM32CubeIDE's ST-Link tools to run the image from RAM and
 checks for three LED transitions after 750 interrupts. It resets the board
 afterward. The flash image is built at `build/bringup.bin`.
+
+## Cooperative switching
+
+Two tasks use separate process stacks and run in registration order. A call
+to `coop_yield()` requests PendSV. The handler saves the outgoing task's
+registers, selects the next stack, and restores that task. The cooperative
+demo requests switches only through `coop_yield()`.
+
+```sh
+make cooperative
+python3 tools/run_ram_test.py cooperative
+```
+
+The RAM test checks that the tasks alternate for 128 turns, that each
+resumes 64 times, and that private stack values and registers R4–R11
+survive each checked yield.

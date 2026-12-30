@@ -38,6 +38,9 @@ def debug_server(server, programmer, port, log_path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "demo", nargs="?", default="bringup", choices=("bringup", "cooperative")
+    )
     parser.add_argument("--ide", type=Path, default=Path("/Applications/STM32CubeIDE.app"))
     parser.add_argument("--port", type=int, default=61321)
     args = parser.parse_args()
@@ -46,10 +49,11 @@ def main():
     server = next(plugins.glob("*/tools/bin/ST-LINK_gdbserver"))
     gdb = next(plugins.glob("*/tools/bin/arm-none-eabi-gdb"))
     programmer = next(plugins.glob("*/tools/bin/STM32_Programmer_CLI"))
-    elf = Path("build/bringup-ram.elf")
+    elf = Path(f"build/{args.demo}-ram.elf")
     binary = elf.with_suffix(".bin")
     if not elf.is_file() or not binary.is_file():
-        parser.error("Run make ram-demo before starting the test")
+        target = "ram-demo" if args.demo == "bringup" else "cooperative"
+        parser.error(f"Run make {target} before starting the test")
 
     commands = [
         f"target remote localhost:{args.port}",
@@ -59,11 +63,22 @@ def main():
         "set $pc = (*(unsigned int *)0x24000004) & ~1",
         "set $xpsr = 0x01000000",
     ]
+    if args.demo == "bringup":
+        commands += [
+            "hbreak bringup_checkpoint if bringup_error != 0 || led_transitions == 3",
+            "continue",
+            r'printf "SysTick interrupts: %u, LED transitions: %u, error: %u\n", ticks, led_transitions, bringup_error',
+            "set $failed = (bringup_error != 0 || led_transitions != 3 || ticks != 750)",
+        ]
+    else:
+        commands += [
+            "hbreak cooperative_checkpoint",
+            "continue",
+            r'printf "Turns: %u, task A resumes: %u, task B resumes: %u, error: %u\n", turns, resumes[0], resumes[1], cooperative_error',
+            "set $failed = (cooperative_error != 0 || turns != 128 || resumes[0] != 64 || resumes[1] != 64)",
+        ]
+
     commands += [
-        "hbreak bringup_checkpoint if bringup_error != 0 || led_transitions == 3",
-        "continue",
-        r'printf "SysTick interrupts: %u, LED transitions: %u, error: %u\n", ticks, led_transitions, bringup_error',
-        "set $failed = (bringup_error != 0 || led_transitions != 3 || ticks != 750)",
         "monitor reset",
         "detach",
         "quit $failed",

@@ -12,25 +12,32 @@ FLASH_LINKER = $(BOARD)/Examples_LL/CORTEX/CORTEX_MPU/STM32CubeIDE/STM32H723ZGTX
 ARM_FLAGS = -mcpu=cortex-m7 -mthumb -mfloat-abi=soft -DSTM32H723xx \
             -I"$(CMSIS)/Include" -I"$(DEVICE)/Include" \
             -std=c11 -O2 -g -Wall -Wextra -ffunction-sections -fdata-sections
-SOURCES = demo/bringup.c $(STARTUP) $(SYSTEM)
+STARTUP_SOURCES = $(STARTUP) $(SYSTEM)
+SOURCES = demo/bringup.c $(STARTUP_SOURCES)
+COOP_SOURCES = demo/cooperative.c src/cooperative.c src/context.S tests/context_registers.S
 
-.PHONY: firmware ram-demo
+.PHONY: firmware ram-demo cooperative
 firmware: build/bringup.bin
 ram-demo: build/bringup-ram.bin
+cooperative: build/cooperative-ram.bin
 
 build/bringup.elf: $(SOURCES) $(FLASH_LINKER) Makefile
 	mkdir -p build
 	"$(ARM_CC)" $(ARM_FLAGS) $(SOURCES) -T"$(FLASH_LINKER)" \
 	    --specs=nosys.specs -Wl,--gc-sections -o $@
 
-build/bringup-ram.ld: $(FLASH_LINKER) Makefile
+build/ram.ld: $(FLASH_LINKER) Makefile
 	mkdir -p build
 	sed 's/0x08000000,   LENGTH = 1024K/0x24000000,   LENGTH = 128K/' "$<" > $@
 	grep -q 'ORIGIN = 0x24000000' $@
 
-build/bringup-ram.elf: $(SOURCES) build/bringup-ram.ld Makefile
-	"$(ARM_CC)" $(ARM_FLAGS) $(SOURCES) -Tbuild/bringup-ram.ld \
+build/bringup-ram.elf: $(SOURCES) build/ram.ld Makefile
+	"$(ARM_CC)" $(ARM_FLAGS) $(SOURCES) -Tbuild/ram.ld \
 	    --specs=nosys.specs -Wl,--gc-sections -o $@
+
+build/cooperative-ram.elf: $(COOP_SOURCES) $(STARTUP_SOURCES) include/cooperative.h build/ram.ld Makefile
+	"$(ARM_CC)" $(ARM_FLAGS) -Iinclude $(COOP_SOURCES) $(STARTUP_SOURCES) \
+	    -Tbuild/ram.ld --specs=nosys.specs -Wl,--gc-sections -o $@
 
 build/%.bin: build/%.elf
 	"$(ARM_OBJCOPY)" -O binary $< $@
