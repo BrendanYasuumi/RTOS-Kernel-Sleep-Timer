@@ -1,0 +1,79 @@
+"""Run a RAM-only Nucleo test with the STM32CubeIDE GDB tools."""
+
+import argparse
+from contextlib import contextmanager
+from pathlib import Path
+import subprocess
+import time
+
+
+@contextmanager
+def debug_server(server, programmer, port, log_path):
+    with log_path.open("w") as log:
+        process = subprocess.Popen(
+            [server, "-d", "-k", "-p", str(port), "-cp", programmer.parent],
+            stdout=log,
+            stderr=log,
+        )
+        try:
+            deadline = time.monotonic() + 8
+            while time.monotonic() < deadline:
+                if "Waiting for debugger connection" in log_path.read_text():
+                    break
+                if process.poll() is not None:
+                    raise RuntimeError(log_path.read_text())
+                time.sleep(0.1)
+            else:
+                raise RuntimeError(f"ST-Link GDB server did not become ready. See {log_path}")
+            yield
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--ide", type=Path, default=Path("/Applications/STM32CubeIDE.app"))
+    parser.add_argument("--port", type=int, default=61321)
+    args = parser.parse_args()
+
+    plugins = args.ide / "Contents/Eclipse/plugins"
+    server = next(plugins.glob("*/tools/bin/ST-LINK_gdbserver"))
+    gdb = next(plugins.glob("*/tools/bin/arm-none-eabi-gdb"))
+    programmer = next(plugins.glob("*/tools/bin/STM32_Programmer_CLI"))
+    elf = Path("build/bringup-ram.elf")
+    binary = elf.with_suffix(".bin")
+    if not elf.is_file() or not binary.is_file():
+        parser.error("Run make ram-demo before starting the test")
+
+    commands = [
+        f"target remote localhost:{args.port}",
+        "monitor reset",
+        f"restore {binary} binary 0x24000000",
+        "set $sp = *(unsigned int *)0x24000000",
+        "set $pc = (*(unsigned int *)0x24000004) & ~1",
+        "set $xpsr = 0x01000000",
+    ]
+    commands += [
+        "hbreak bringup_checkpoint if bringup_error != 0 || led_transitions == 3",
+        "continue",
+        r'printf "SysTick interrupts: %u, LED transitions: %u, error: %u\n", ticks, led_transitions, bringup_error',
+        "set $failed = (bringup_error != 0 || led_transitions != 3 || ticks != 750)",
+        "monitor reset",
+        "detach",
+        "quit $failed",
+    ]
+
+    script = Path("build/ram-test.gdb")
+    script.write_text("\n".join(commands) + "\n")
+    with debug_server(server, programmer, args.port, Path("build/stlink.log")):
+        subprocess.run([gdb, "-nx", "-batch", "-x", script, elf], timeout=20, check=True)
+
+
+if __name__ == "__main__":
+    main()
