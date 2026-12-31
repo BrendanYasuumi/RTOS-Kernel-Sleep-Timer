@@ -39,7 +39,7 @@ def debug_server(server, programmer, port, log_path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "demo", nargs="?", default="bringup", choices=("bringup", "cooperative")
+        "demo", nargs="?", default="bringup", choices=("bringup", "cooperative", "preemptive")
     )
     parser.add_argument("--ide", type=Path, default=Path("/Applications/STM32CubeIDE.app"))
     parser.add_argument("--port", type=int, default=61321)
@@ -52,7 +52,7 @@ def main():
     elf = Path(f"build/{args.demo}-ram.elf")
     binary = elf.with_suffix(".bin")
     if not elf.is_file() or not binary.is_file():
-        target = "ram-demo" if args.demo == "bringup" else "cooperative"
+        target = "ram-demo" if args.demo == "bringup" else args.demo
         parser.error(f"Run make {target} before starting the test")
 
     commands = [
@@ -70,12 +70,20 @@ def main():
             r'printf "SysTick interrupts: %u, LED transitions: %u, error: %u\n", ticks, led_transitions, bringup_error',
             "set $failed = (bringup_error != 0 || led_transitions != 3 || ticks != 750)",
         ]
-    else:
+    elif args.demo == "cooperative":
         commands += [
             "hbreak cooperative_checkpoint",
             "continue",
             r'printf "Turns: %u, task A resumes: %u, task B resumes: %u, error: %u\n", turns, resumes[0], resumes[1], cooperative_error',
             "set $failed = (cooperative_error != 0 || turns != 128 || resumes[0] != 64 || resumes[1] != 64)",
+        ]
+
+    else:
+        commands += [
+            "hbreak preemption_checkpoint",
+            "continue",
+            r'printf "Preemptive wake-ups: %u, low-priority iterations: %u, error: %u\n", wakeups, low_iterations, preemption_error',
+            "set $failed = (preemption_error != 0 || wakeups != 32 || low_iterations == 0)",
         ]
 
     commands += [

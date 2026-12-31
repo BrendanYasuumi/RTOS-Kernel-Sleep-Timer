@@ -1,4 +1,4 @@
-#include "cooperative.h"
+#include "rtos.h"
 
 #include "stm32h7xx.h"
 
@@ -57,7 +57,7 @@ static void check_task(void *argument)
     }
 
     while (resumes[id ^ 1u] < ROUNDS) {
-        coop_yield();
+        rtos_yield();
     }
     cooperative_checkpoint();
 }
@@ -65,9 +65,9 @@ static void check_task(void *argument)
 int main(void)
 {
     for (unsigned id = 0; id < 2; ++id) {
-        if (!coop_add_task(check_task, &task_ids[id], stacks[id], STACK_WORDS)) {
+        if (!rtos_add_task(check_task, &task_ids[id], stacks[id], STACK_WORDS, 1)) {
             fail(5);
         }
     }
-    coop_start();
+    rtos_start(RTOS_COOPERATIVE);
 }

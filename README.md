@@ -21,9 +21,9 @@ afterward. The flash image is built at `build/bringup.bin`.
 ## Cooperative switching
 
 Two tasks use separate process stacks and run in registration order. A call
-to `coop_yield()` requests PendSV. The handler saves the outgoing task's
+to `rtos_yield()` requests PendSV. The handler saves the outgoing task's
 registers, selects the next stack, and restores that task. The cooperative
-demo requests switches only through `coop_yield()`.
+demo requests switches only through `rtos_yield()`.
 
 ```sh
 make cooperative
@@ -33,3 +33,20 @@ python3 tools/run_ram_test.py cooperative
 The RAM test checks that the tasks alternate for 128 turns, that each
 resumes 64 times, and that private stack values and registers R4–R11
 survive each checked yield.
+
+## Fixed-priority preemption
+
+In preemptive mode the kernel runs the highest-priority ready task. A task
+can block until the next SysTick with `rtos_wait_for_tick()`. When the tick
+makes a higher-priority task ready, the handler requests PendSV and the
+existing context switch restores the higher-priority task. Tasks at equal
+priority can rotate by yielding.
+
+```sh
+make test preemptive
+python3 tools/run_ram_test.py preemptive
+```
+
+The host test checks ready-task selection, priority order, and the tick
+wake-up. The RAM demo checks that the high-priority task repeatedly wakes
+while the low-priority task is spinning without yielding.

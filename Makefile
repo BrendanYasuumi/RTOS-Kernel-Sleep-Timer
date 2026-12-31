@@ -1,3 +1,4 @@
+CC ?= cc
 ARM_CC ?= $(shell command -v arm-none-eabi-gcc || \
                   find /Applications/STM32CubeIDE.app -name arm-none-eabi-gcc -print -quit 2>/dev/null)
 ARM_OBJCOPY ?= $(dir $(ARM_CC))arm-none-eabi-objcopy
@@ -14,12 +15,21 @@ ARM_FLAGS = -mcpu=cortex-m7 -mthumb -mfloat-abi=soft -DSTM32H723xx \
             -std=c11 -O2 -g -Wall -Wextra -ffunction-sections -fdata-sections
 STARTUP_SOURCES = $(STARTUP) $(SYSTEM)
 SOURCES = demo/bringup.c $(STARTUP_SOURCES)
-COOP_SOURCES = demo/cooperative.c src/cooperative.c src/context.S tests/context_registers.S
+KERNEL_SOURCES = src/kernel.c src/scheduler.c src/context.S
+KERNEL_HEADERS = include/rtos.h src/scheduler.h
+COOP_SOURCES = demo/cooperative.c tests/context_registers.S
 
-.PHONY: firmware ram-demo cooperative
+.PHONY: firmware ram-demo cooperative preemptive test
 firmware: build/bringup.bin
 ram-demo: build/bringup-ram.bin
 cooperative: build/cooperative-ram.bin
+preemptive: build/preemptive-ram.bin
+test: build/scheduler-test
+	./build/scheduler-test
+
+build/scheduler-test: tests/scheduler_test.c src/scheduler.c src/scheduler.h
+	mkdir -p build
+	$(CC) -std=c11 -Wall -Wextra -Werror -Isrc tests/scheduler_test.c src/scheduler.c -o $@
 
 build/bringup.elf: $(SOURCES) $(FLASH_LINKER) Makefile
 	mkdir -p build
@@ -35,8 +45,12 @@ build/bringup-ram.elf: $(SOURCES) build/ram.ld Makefile
 	"$(ARM_CC)" $(ARM_FLAGS) $(SOURCES) -Tbuild/ram.ld \
 	    --specs=nosys.specs -Wl,--gc-sections -o $@
 
-build/cooperative-ram.elf: $(COOP_SOURCES) $(STARTUP_SOURCES) include/cooperative.h build/ram.ld Makefile
-	"$(ARM_CC)" $(ARM_FLAGS) -Iinclude $(COOP_SOURCES) $(STARTUP_SOURCES) \
+build/cooperative-ram.elf: $(COOP_SOURCES) $(KERNEL_SOURCES) $(KERNEL_HEADERS) $(STARTUP_SOURCES) build/ram.ld Makefile
+	"$(ARM_CC)" $(ARM_FLAGS) -Iinclude $(COOP_SOURCES) $(KERNEL_SOURCES) $(STARTUP_SOURCES) \
+	    -Tbuild/ram.ld --specs=nosys.specs -Wl,--gc-sections -o $@
+
+build/preemptive-ram.elf: demo/preemptive.c $(KERNEL_SOURCES) $(KERNEL_HEADERS) $(STARTUP_SOURCES) build/ram.ld Makefile
+	"$(ARM_CC)" $(ARM_FLAGS) -Iinclude demo/preemptive.c $(KERNEL_SOURCES) $(STARTUP_SOURCES) \
 	    -Tbuild/ram.ld --specs=nosys.specs -Wl,--gc-sections -o $@
 
 build/%.bin: build/%.elf

@@ -27,7 +27,7 @@ yield_preserves_registers:
     load_pattern r9
     load_pattern r10
     load_pattern r11
-    bl coop_yield
+    bl rtos_yield
     ldr r1, [sp]
     check_pattern r4
     check_pattern r5
