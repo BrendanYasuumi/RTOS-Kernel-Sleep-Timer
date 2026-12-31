@@ -30,6 +30,8 @@ struct sleep_wheel {
 size_t scheduler_pick(const struct task *tasks, size_t count, size_t current);
 /* The port serializes calls that change the wheel or task states. */
 bool scheduler_sleep(struct sleep_wheel *wheel, struct task *task, uint32_t ticks);
+/* Queue a prevalidated wake tick less than one revolution ahead. */
+void sleep_wheel_insert(struct sleep_wheel *wheel, struct task *task, uint32_t wake_tick);
 void scheduler_tick(struct sleep_wheel *wheel);
 
 #endif

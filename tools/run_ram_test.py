@@ -3,6 +3,8 @@
 import argparse
 from contextlib import contextmanager
 from pathlib import Path
+import statistics
+import struct
 import subprocess
 import time
 
@@ -39,7 +41,7 @@ def debug_server(server, programmer, port, log_path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "demo", nargs="?", default="bringup", choices=("bringup", "cooperative", "preemptive", "sleep")
+        "demo", nargs="?", default="bringup", choices=("bringup", "cooperative", "preemptive", "sleep", "benchmark")
     )
     parser.add_argument("--ide", type=Path, default=Path("/Applications/STM32CubeIDE.app"))
     parser.add_argument("--port", type=int, default=61321)
@@ -86,12 +88,23 @@ def main():
             "set $failed = (preemption_error != 0 || wakeups != 32 || low_iterations == 0)",
         ]
 
-    else:
+    elif args.demo == "sleep":
         commands += [
             "hbreak sleep_checkpoint",
             "continue",
             r'printf "Sleep checks: %u, elapsed ticks: %u %u %u %u, error: %u\n", sleep_checks, sleep_elapsed[0], sleep_elapsed[1], sleep_elapsed[2], sleep_elapsed[3], sleep_error',
             "set $failed = (sleep_error != 0 || sleep_checks != 4 || sleep_iterations == 0)",
+        ]
+
+    else:
+        commands += [
+            "hbreak benchmark_done",
+            "continue",
+            r'printf "Benchmark complete: %u, error: %u\n", benchmark_complete, benchmark_error',
+            "set $failed = (benchmark_complete != 1 || benchmark_error != 0)",
+            "if !$failed",
+            "  dump binary memory build/benchmark-results.bin &results (&results + 1)",
+            "end",
         ]
 
     commands += [
@@ -104,6 +117,27 @@ def main():
     script.write_text("\n".join(commands) + "\n")
     with debug_server(server, programmer, args.port, Path("build/stlink.log")):
         subprocess.run([gdb, "-nx", "-batch", "-x", script, elf], timeout=20, check=True)
+
+    if args.demo == "benchmark":
+        print_benchmark(Path("build/benchmark-results.bin"))
+
+
+def print_benchmark(path):
+    samples_per_queue = 32
+    row_format = struct.Struct(f"<{2 + 2 * samples_per_queue}I")
+    rows = list(row_format.iter_unpack(path.read_bytes()))
+    if len(rows) != 24:
+        raise ValueError("Expected 24 queue benchmark rows")
+
+    print("sleepers,entries_before_insert,freertos_median_cycles,wheel_median_cycles")
+    previous = None
+    for sleepers, position, *samples in rows:
+        if (sleepers, position) == previous:
+            continue
+        previous = (sleepers, position)
+        list_median = statistics.median(samples[:samples_per_queue])
+        wheel_median = statistics.median(samples[samples_per_queue:])
+        print(f"{sleepers},{position},{list_median:g},{wheel_median:g}")
 
 
 if __name__ == "__main__":
