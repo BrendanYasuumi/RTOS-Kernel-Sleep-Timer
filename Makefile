@@ -1,7 +1,7 @@
 CC ?= cc
 WORKLOAD_TASKS ?= 4
 WORKLOAD_SUFFIX = $(if $(filter 4,$(WORKLOAD_TASKS)),,-$(WORKLOAD_TASKS))
-WORKLOAD_FLAGS = -DWORKLOAD_TASKS=$(WORKLOAD_TASKS) -DRTOS_MAX_TASKS=$(WORKLOAD_TASKS)
+WORKLOAD_FLAGS = -falign-loops=16 -DWORKLOAD_TASKS=$(WORKLOAD_TASKS) -DRTOS_MAX_TASKS=$(WORKLOAD_TASKS)
 ARM_CC ?= $(shell command -v arm-none-eabi-gcc || \
                   find /Applications/STM32CubeIDE.app -name arm-none-eabi-gcc -print -quit 2>/dev/null)
 ARM_OBJCOPY ?= $(dir $(ARM_CC))arm-none-eabi-objcopy

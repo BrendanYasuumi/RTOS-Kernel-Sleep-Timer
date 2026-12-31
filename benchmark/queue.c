@@ -50,7 +50,7 @@ static void setup(unsigned sleepers, uint32_t wake_tick)
 {
     vListInitialise(&sorted);
     for (unsigned index = 0; index < SLEEP_WHEEL_SLOTS; ++index) {
-        wheel.buckets[index] = (struct sleep_bucket){0};
+        wheel.buckets[index] = 0;
     }
 
     for (unsigned index = 0; index < sleepers; ++index) {
@@ -58,9 +58,11 @@ static void setup(unsigned sleepers, uint32_t wake_tick)
         vListInitialiseItem(&list_nodes[index]);
         listSET_LIST_ITEM_VALUE(&list_nodes[index], tick);
         vListInsert(&sorted, &list_nodes[index]);
+        wheel_nodes[index].bit = UINT32_C(1) << index;
         sleep_queue_insert(&wheel, &wheel_nodes[index], tick);
     }
 
+    wheel_nodes[sleepers].bit = UINT32_C(1) << sleepers;
     vListInitialiseItem(&list_nodes[sleepers]);
     listSET_LIST_ITEM_VALUE(&list_nodes[sleepers], wake_tick);
 }
@@ -72,11 +74,10 @@ static bool inserted_correctly(unsigned sleepers, uint32_t wake_tick,
     for (unsigned index = 0; index < position; ++index) {
         item = listGET_NEXT(item);
     }
-    const struct sleep_bucket *bucket = &wheel.buckets[wake_tick & (SLEEP_WHEEL_SLOTS - 1u)];
+    uint32_t bucket = wheel.buckets[wake_tick & (SLEEP_WHEEL_SLOTS - 1u)];
     return item == &list_nodes[sleepers] &&
            listCURRENT_LIST_LENGTH(&sorted) == sleepers + 1u &&
-           bucket->head == &wheel_nodes[sleepers] &&
-           bucket->tail == &wheel_nodes[sleepers];
+           bucket == wheel_nodes[sleepers].bit;
 }
 
 /* Debugger breakpoint and stable stopping point for result collection. */

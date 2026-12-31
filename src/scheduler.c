@@ -1,29 +1,31 @@
 #include "scheduler.h"
 
-size_t scheduler_pick(const struct task *tasks, size_t count, size_t current)
+uint32_t scheduler_prepare(struct task *tasks, size_t count)
 {
-    size_t next = count;
-    for (size_t step = 0; step < count; ++step) {
-        if (++current >= count) {
-            current = 0;
+    for (size_t index = 1; index < count; ++index) {
+        struct task task = tasks[index];
+        size_t slot = index;
+        while (slot > 0 && tasks[slot - 1].priority > task.priority) {
+            tasks[slot] = tasks[slot - 1];
+            --slot;
         }
-        if (!tasks[current].sleeping &&
-            (next == count || tasks[current].priority > tasks[next].priority)) {
-            next = current;
-        }
-    }
-    return next;
-}
-
-bool scheduler_sleep(struct sleep_wheel *wheel, struct task *task, uint32_t ticks)
-{
-    if (ticks == 0 || ticks > RTOS_MAX_SLEEP_TICKS ||
-        task->sleeping || task->priority == 0) {
-        return false;
+        tasks[slot] = task;
     }
 
-    uint32_t wake_tick = wheel->tick + ticks;
-    sleep_queue_insert(wheel, task, wake_tick);
-    task->sleeping = true;
-    return true;
+    uint32_t ready = 0;
+    for (size_t first = 0; first < count;) {
+        size_t end = first;
+        uint32_t peers = 0;
+        do {
+            tasks[end].bit = UINT32_C(1) << end;
+            peers |= tasks[end].bit;
+            ++end;
+        } while (end < count && tasks[end].priority == tasks[first].priority);
+        for (size_t index = first; index < end; ++index) {
+            tasks[index].peers = peers;
+        }
+        ready |= peers;
+        first = end;
+    }
+    return ready;
 }

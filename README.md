@@ -5,10 +5,10 @@ NUCLEO-H723ZG. It gives each task its own stack and runs the highest-priority
 task that is ready. Tasks can sleep until a future timer tick, freeing the CPU
 to run other tasks.
 
-The project measures how much CPU time a timing wheel saves when scheduling
-task wake-ups. The wheel puts each sleeper directly into a bucket for its
-wake-up tick. The benchmark compares that insertion with FreeRTOS's sorted
-list on the same STM32.
+The project measures the cost of scheduling task wake-ups and handing off
+the CPU. The kernel uses a timing wheel for sleepers and a bitmap to select
+ready tasks. The benchmarks compare sleep-queue insertion and live task
+handoffs with FreeRTOS on the same STM32.
 
 ## Build and test
 
@@ -50,7 +50,9 @@ In preemptive mode the kernel runs the highest-priority ready task. A task
 can block until the next SysTick with `rtos_wait_for_tick()`. When the tick
 makes a higher-priority task ready, the handler requests PendSV and the
 existing context switch restores the higher-priority task. Tasks at equal
-priority can rotate by yielding.
+priority can rotate by yielding. A 32-bit ready bitmap ranks tasks by
+priority and finds the highest ready entry without scanning the task table.
+Equal-priority tasks keep registration order when taking turns.
 
 ```sh
 make test preemptive
@@ -64,9 +66,9 @@ while the low-priority task is spinning without yielding.
 ## Timed sleep
 
 `rtos_sleep(ticks)` accepts delays from 1 to 255 ticks in preemptive mode.
-The kernel appends the task to one of 256 buckets indexed by its wake tick.
-SysTick advances the wheel and makes the tasks in the due bucket ready.
-The bucket array costs 2 KiB on the STM32. A task that becomes ready can
+The kernel sets the task's bit in one of 256 buckets indexed by its wake
+tick. SysTick merges the due bucket into the ready bitmap in one operation.
+The bucket array occupies 1 KiB on the STM32. A task that becomes ready can
 preempt a lower-priority task.
 
 ```sh
@@ -92,19 +94,19 @@ insertion at a time. It alternates measurement order, verifies the inserted
 entries, and reports the median of 32 samples per case. Raw samples are saved
 in `build/benchmark-results.bin`.
 
-On the NUCLEO-H723ZG, the same medians were observed in two RAM runs:
+Median cycles on the NUCLEO-H723ZG:
 
 | Existing entries | New entry position | FreeRTOS cycles | Timing wheel cycles |
 | ---: | :--- | ---: | ---: |
-| 0 | Empty | 47 | 42 |
-| 3 | Back | 65.5 | 37 |
-| 8 | Back | 85.5 | 37 |
-| 31 | Front | 53.5 | 37 |
-| 31 | Middle | 113.5 | 37 |
-| 31 | Back | 177.5 | 37 |
+| 0 | Empty | 47 | 39 |
+| 3 | Back | 96.5 | 37.5 |
+| 8 | Back | 161.5 | 37.5 |
+| 31 | Front | 58.5 | 38 |
+| 31 | Middle | 252.5 | 38 |
+| 31 | Back | 460.5 | 37.5 |
 
-The benchmark uses synthetic queue entries, including loads beyond the current
-kernel's task limit. Cycles include the measurement wrapper. The timed region
+The insertion benchmark uses synthetic entries. Cycles include the
+measurement wrapper. The timed region
 covers insertion only and excludes task blocking, wake-up, and context
 switching.
 
@@ -133,24 +135,31 @@ depending on its channel. The benchmark builds size the task table and
 static stacks for the requested count. Other kernel builds default to
 four application tasks.
 
-Each cell below reports median / p99 handoff cycles over 256 samples.
-Completed worker jobs and the final worker output checksum matched across
-the three builds at each load. The four- and 31-task cases repeated
-with the same reported medians and p99 values.
+Each cell reports median / p99 handoff cycles over 256 samples. All three
+builds use the same 16-byte loop alignment for the shared workload. Completed
+worker job counts and final checksums matched across the three builds at
+each load.
 
 | Live application tasks | Timing wheel | Sorted list, same kernel | FreeRTOS | Worker jobs per build |
 | ---: | ---: | ---: | ---: | ---: |
-| 2 | 397 / 408 | 413 / 413 | 510 / 535 | 0 |
-| 4 | 393 / 1738 | 441 / 1828 | 507 / 1852 | 1,074 |
-| 8 | 458 / 4531 | 516 / 4792 | 603 / 3404 | 2,903 |
-| 16 | 2013 / 9395 | 2386 / 10522 | 1560 / 6123 | 6,522 |
-| 31 | 4075 / 20409 | 5292 / 23967 | 2632 / 11254 | 13,066 |
+| 2 | 300 / 300 | 280 / 280 | 494 / 494 | 0 |
+| 4 | 284 / 1500 | 308 / 1527 | 607 / 2011 | 1,074 |
+| 8 | 276 / 3816 | 361 / 4086 | 530 / 4724 | 2,903 |
+| 16 | 951 / 4353 | 1317.5 / 5321 | 1521 / 6139 | 6,522 |
+| 31 | 1629 / 7758 | 2840 / 11319 | 2647 / 11327 | 13,066 |
 
-The timing wheel lowered median handoff time relative to the same-kernel
-sorted list at every tested count. FreeRTOS had lower median handoff time
-at 16 and 31 tasks and lower p99 at 8, 16, and 31 tasks. At 31 tasks, the
-timing-wheel image used 1,920 more bytes of linked data and BSS than the
-sorted-list control. That figure includes the benchmark and static stacks.
+The wheel build had lower median and p99 handoff latency than FreeRTOS at
+every tested count. The 31-task timing-wheel and FreeRTOS results repeated.
+Rebuilding the previous kernel (commit `613a648`) with the same workload
+loop alignment gave 3,270 median and 15,220 p99 cycles at 31 tasks. The
+optimized kernel measured 1,629 median and 7,758 p99 cycles for the same
+job count and checksum.
+
+The same-kernel sorted-list control was slightly
+faster at two tasks and slower at the higher task counts. At 31 tasks,
+the timing-wheel image used 22,100 bytes of linked data and BSS, 768
+bytes more than the sorted-list control. That figure includes the
+benchmark and static stacks.
 
 The runner saves raw cycles and worker-interference flags in the
 corresponding `build/workload-*-results.bin` files.

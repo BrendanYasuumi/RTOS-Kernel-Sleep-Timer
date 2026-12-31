@@ -7,7 +7,8 @@
 #define RTOS_MAX_TASKS 4u
 #endif
 
-_Static_assert(RTOS_MAX_TASKS > 0, "At least one application task is required");
+_Static_assert(RTOS_MAX_TASKS > 0 && RTOS_MAX_TASKS < SCHEDULER_MAX_TASKS,
+               "The ready bitmap holds up to 31 application tasks and idle");
 enum { FRAME_WORDS = 16, MIN_STACK_WORDS = 64, TICK_HZ = 1000 };
 
 extern const uint32_t g_pfnVectors[];
@@ -16,6 +17,7 @@ static struct sleep_wheel wheel;
 static _Alignas(8) uint32_t idle_stack[MIN_STACK_WORDS];
 static size_t task_count;
 static size_t current_task;
+static uint32_t ready_tasks;
 static bool started;
 static enum rtos_mode scheduling_mode;
 
@@ -73,7 +75,8 @@ _Noreturn void rtos_start(enum rtos_mode mode)
     NVIC_SetPriority(PendSV_IRQn, (1u << __NVIC_PRIO_BITS) - 1u);
     if (mode == RTOS_PREEMPTIVE) {
         add_task(idle, NULL, idle_stack, MIN_STACK_WORDS, 0);
-        current_task = scheduler_pick(tasks, task_count, task_count - 1u);
+        ready_tasks = scheduler_prepare(tasks, task_count);
+        current_task = scheduler_pick(tasks, ready_tasks, task_count - 1u);
 
         SystemCoreClockUpdate();
         uint32_t cycles = SystemCoreClock / TICK_HZ;
@@ -107,19 +110,20 @@ void rtos_yield(void)
 
 bool rtos_sleep(uint32_t ticks)
 {
-    if (!started || scheduling_mode != RTOS_PREEMPTIVE || __get_IPSR() != 0 ||
+    if (ticks == 0 || ticks > RTOS_MAX_SLEEP_TICKS || !started ||
+        scheduling_mode != RTOS_PREEMPTIVE || __get_IPSR() != 0 ||
         __get_PRIMASK() != 0 || __get_BASEPRI() != 0 || __get_FAULTMASK() != 0) {
         return false;
     }
 
     __disable_irq();
-    bool blocked = scheduler_sleep(&wheel, &tasks[current_task], ticks);
-    if (blocked) {
-        request_switch();
-    }
+    struct task *task = &tasks[current_task];
+    sleep_queue_insert(&wheel, task, wheel.tick + ticks);
+    ready_tasks &= ~task->bit;
+    request_switch();
     __enable_irq();
     __ISB();
-    return blocked;
+    return true;
 }
 
 bool rtos_wait_for_tick(void)
@@ -134,10 +138,14 @@ uint32_t rtos_tick_count(void)
 
 void SysTick_Handler(void)
 {
-    scheduler_tick(&wheel);
-    size_t next = scheduler_pick(tasks, task_count, current_task);
-    if (tasks[next].priority > tasks[current_task].priority) {
-        request_switch();
+    uint32_t due = scheduler_tick(&wheel);
+    if (due != 0) {
+        ready_tasks |= due;
+        const struct task *current = &tasks[current_task];
+        uint32_t at_or_below_current = current->peers | (current->bit - 1u);
+        if ((due & ~at_or_below_current) != 0) {
+            request_switch();
+        }
     }
 }
 
@@ -156,7 +164,7 @@ uint32_t *rtos_switch_stack(uint32_t *outgoing)
 {
     tasks[current_task].stack = outgoing;
     if (scheduling_mode == RTOS_PREEMPTIVE) {
-        current_task = scheduler_pick(tasks, task_count, current_task);
+        current_task = scheduler_pick(tasks, ready_tasks, current_task);
     } else if (++current_task == task_count) {
         current_task = 0;
     }

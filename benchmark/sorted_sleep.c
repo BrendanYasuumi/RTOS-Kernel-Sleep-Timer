@@ -15,14 +15,16 @@ void sleep_queue_insert(struct sleep_wheel *queue, struct task *task, uint32_t w
     *link = task;
 }
 
-void scheduler_tick(struct sleep_wheel *queue)
+uint32_t scheduler_tick(struct sleep_wheel *queue)
 {
     uint32_t tick = queue->tick + 1u;
     queue->tick = tick;
+    uint32_t due = 0;
     while (queue->head != NULL && queue->head->wake_tick == tick) {
         struct task *task = queue->head;
         queue->head = task->sleep_next;
         task->sleep_next = NULL;
-        task->sleeping = false;
+        due |= task->bit;
     }
+    return due;
 }
