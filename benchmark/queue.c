@@ -42,7 +42,7 @@ static uint32_t measure_list(unsigned sleepers)
 static uint32_t measure_wheel(unsigned sleepers, uint32_t wake_tick)
 {
     uint32_t start = ticks_now();
-    sleep_wheel_insert(&wheel, &wheel_nodes[sleepers], wake_tick);
+    sleep_queue_insert(&wheel, &wheel_nodes[sleepers], wake_tick);
     return ticks_now() - start;
 }
 
@@ -58,7 +58,7 @@ static void setup(unsigned sleepers, uint32_t wake_tick)
         vListInitialiseItem(&list_nodes[index]);
         listSET_LIST_ITEM_VALUE(&list_nodes[index], tick);
         vListInsert(&sorted, &list_nodes[index]);
-        sleep_wheel_insert(&wheel, &wheel_nodes[index], tick);
+        sleep_queue_insert(&wheel, &wheel_nodes[index], tick);
     }
 
     vListInitialiseItem(&list_nodes[sleepers]);

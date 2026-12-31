@@ -1,6 +1,7 @@
 """Run a RAM-only Nucleo test with the STM32CubeIDE GDB tools."""
 
 import argparse
+import math
 from contextlib import contextmanager
 from pathlib import Path
 import statistics
@@ -41,7 +42,10 @@ def debug_server(server, programmer, port, log_path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "demo", nargs="?", default="bringup", choices=("bringup", "cooperative", "preemptive", "sleep", "benchmark")
+        "demo", nargs="?", default="bringup", choices=(
+            "bringup", "cooperative", "preemptive", "sleep", "benchmark",
+            "workload-wheel", "workload-sorted", "workload-freertos",
+        )
     )
     parser.add_argument("--ide", type=Path, default=Path("/Applications/STM32CubeIDE.app"))
     parser.add_argument("--port", type=int, default=61321)
@@ -55,6 +59,8 @@ def main():
     binary = elf.with_suffix(".bin")
     if not elf.is_file() or not binary.is_file():
         target = "ram-demo" if args.demo == "bringup" else args.demo
+        if target.startswith("workload-"):
+            target = "workload"
         parser.error(f"Run make {target} before starting the test")
 
     commands = [
@@ -96,7 +102,7 @@ def main():
             "set $failed = (sleep_error != 0 || sleep_checks != 4 || sleep_iterations == 0)",
         ]
 
-    else:
+    elif args.demo == "benchmark":
         commands += [
             "hbreak benchmark_done",
             "continue",
@@ -104,6 +110,17 @@ def main():
             "set $failed = (benchmark_complete != 1 || benchmark_error != 0)",
             "if !$failed",
             "  dump binary memory build/benchmark-results.bin &results (&results + 1)",
+            "end",
+        ]
+
+    else:
+        commands += [
+            "hbreak workload_checkpoint",
+            "continue",
+            r'printf "Handoffs: %u, background jobs: %u %u, error: %u\n", samples_captured, background_jobs[0], background_jobs[1], workload_error',
+            "set $failed = (workload_complete != 1 || workload_error != 0 || samples_captured != 128)",
+            "if !$failed",
+            f"  dump binary memory build/{args.demo}-results.bin &workload_results (&workload_results + 1)",
             "end",
         ]
 
@@ -120,6 +137,22 @@ def main():
 
     if args.demo == "benchmark":
         print_benchmark(Path("build/benchmark-results.bin"))
+    elif args.demo.startswith("workload-"):
+        print_workload(Path(f"build/{args.demo}-results.bin"))
+
+
+def print_workload(path):
+    samples = 128
+    timing = struct.unpack(f"<{2 * samples}I", path.read_bytes())
+    handoffs, interference = timing[:samples], timing[samples:]
+    quiet = [cycles for cycles, jobs in zip(handoffs, interference) if jobs == 0]
+    for label, values in (("All", handoffs), ("No intervening worker jobs", quiet)):
+        if not values:
+            continue
+        ordered = sorted(values)
+        p99 = ordered[math.ceil(0.99 * len(ordered)) - 1]
+        print(f"{label}: {len(ordered)} samples, median {statistics.median(ordered):g}, "
+              f"p99 {p99}, max {ordered[-1]} cycles")
 
 
 def print_benchmark(path):

@@ -3,7 +3,7 @@
 _Static_assert((SLEEP_WHEEL_SLOTS & (SLEEP_WHEEL_SLOTS - 1u)) == 0,
                "The sleep wheel must have a power-of-two number of slots");
 
-void sleep_wheel_insert(struct sleep_wheel *wheel, struct task *task, uint32_t wake_tick)
+void sleep_queue_insert(struct sleep_wheel *wheel, struct task *task, uint32_t wake_tick)
 {
     struct sleep_bucket *bucket =
         &wheel->buckets[wake_tick & (SLEEP_WHEEL_SLOTS - 1u)];

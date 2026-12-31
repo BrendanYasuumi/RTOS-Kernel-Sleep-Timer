@@ -23,7 +23,7 @@ bool scheduler_sleep(struct sleep_wheel *wheel, struct task *task, uint32_t tick
     }
 
     uint32_t wake_tick = wheel->tick + ticks;
-    sleep_wheel_insert(wheel, task, wake_tick);
+    sleep_queue_insert(wheel, task, wake_tick);
     task->sleeping = true;
     return true;
 }

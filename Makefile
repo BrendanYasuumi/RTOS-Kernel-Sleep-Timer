@@ -14,6 +14,8 @@ FLASH_LINKER = $(BOARD)/Examples_LL/CORTEX/CORTEX_MPU/STM32CubeIDE/STM32H723ZGTX
 ARM_FLAGS = -mcpu=cortex-m7 -mthumb -mfloat-abi=soft -DSTM32H723xx \
             -I"$(CMSIS)/Include" -I"$(DEVICE)/Include" \
             -std=c11 -O2 -g -Wall -Wextra -ffunction-sections -fdata-sections
+FREERTOS_PORT = $(FREERTOS)/portable/GCC/ARM_CM7/r0p1
+FREERTOS_INCLUDES = -Ibenchmark -I"$(FREERTOS)/include" -I"$(FREERTOS_PORT)"
 STARTUP_SOURCES = $(STARTUP) $(SYSTEM)
 SOURCES = demo/bringup.c $(STARTUP_SOURCES)
 SCHEDULER_SOURCES = src/scheduler.c src/sleep_queue.c
@@ -21,19 +23,25 @@ KERNEL_SOURCES = src/kernel.c $(SCHEDULER_SOURCES) src/context.S
 KERNEL_HEADERS = include/rtos.h src/scheduler.h
 COOP_SOURCES = demo/cooperative.c tests/context_registers.S
 
-.PHONY: firmware ram-demo cooperative preemptive sleep benchmark test
+.PHONY: firmware ram-demo cooperative preemptive sleep benchmark workload test
 firmware: build/bringup.bin
 ram-demo: build/bringup-ram.bin
 cooperative: build/cooperative-ram.bin
 preemptive: build/preemptive-ram.bin
 sleep: build/sleep-ram.bin
 benchmark: build/benchmark-ram.bin
-test: build/scheduler-test
+workload: build/workload-wheel-ram.bin build/workload-sorted-ram.bin build/workload-freertos-ram.bin
+test: build/scheduler-test build/sorted-test
 	./build/scheduler-test
+	./build/sorted-test
 
 build/scheduler-test: tests/scheduler_test.c $(SCHEDULER_SOURCES) $(KERNEL_HEADERS)
 	mkdir -p build
 	$(CC) -std=c11 -Wall -Wextra -Werror -Iinclude -Isrc tests/scheduler_test.c $(SCHEDULER_SOURCES) -o $@
+
+build/sorted-test: tests/scheduler_test.c src/scheduler.c benchmark/sorted_sleep.c $(KERNEL_HEADERS)
+	mkdir -p build
+	$(CC) -std=c11 -Wall -Wextra -Werror -DRTOS_BENCH_SORTED -Iinclude -Isrc $(filter %.c,$^) -o $@
 
 build/bringup.elf: $(SOURCES) $(FLASH_LINKER) Makefile
 	mkdir -p build
@@ -59,9 +67,27 @@ build/preemptive-ram.elf build/sleep-ram.elf: build/%-ram.elf: demo/%.c $(KERNEL
 
 build/benchmark-ram.elf: benchmark/queue.c benchmark/FreeRTOSConfig.h src/sleep_queue.c $(KERNEL_HEADERS) \
                          $(FREERTOS)/list.c $(STARTUP_SOURCES) build/ram.ld Makefile
-	"$(ARM_CC)" $(ARM_FLAGS) -Iinclude -Isrc -Ibenchmark \
-	    -I"$(FREERTOS)/include" -I"$(FREERTOS)/portable/GCC/ARM_CM7/r0p1" \
+	"$(ARM_CC)" $(ARM_FLAGS) -Iinclude -Isrc $(FREERTOS_INCLUDES) \
 	    benchmark/queue.c src/sleep_queue.c "$(FREERTOS)/list.c" $(STARTUP_SOURCES) \
+	    -Tbuild/ram.ld --specs=nosys.specs -Wl,--gc-sections -o $@
+
+build/workload-wheel-ram.elf: benchmark/workload.c $(KERNEL_SOURCES) $(KERNEL_HEADERS) $(STARTUP_SOURCES) build/ram.ld Makefile
+	"$(ARM_CC)" $(ARM_FLAGS) -Iinclude $< $(KERNEL_SOURCES) $(STARTUP_SOURCES) \
+	    -Tbuild/ram.ld --specs=nosys.specs -Wl,--gc-sections -o $@
+
+SORTED_KERNEL_SOURCES = $(filter-out src/sleep_queue.c,$(KERNEL_SOURCES)) benchmark/sorted_sleep.c
+build/workload-sorted-ram.elf: benchmark/workload.c $(SORTED_KERNEL_SOURCES) $(KERNEL_HEADERS) $(STARTUP_SOURCES) build/ram.ld Makefile
+	"$(ARM_CC)" $(ARM_FLAGS) -DRTOS_BENCH_SORTED -Iinclude -Isrc $< $(SORTED_KERNEL_SOURCES) $(STARTUP_SOURCES) \
+	    -Tbuild/ram.ld --specs=nosys.specs -Wl,--gc-sections -o $@
+
+FREERTOS_KERNEL_SOURCES = $(FREERTOS)/tasks.c $(FREERTOS)/list.c
+
+build/freertos-port.o: $(FREERTOS_PORT)/port.c benchmark/FreeRTOSConfig.h Makefile
+	mkdir -p build
+	"$(ARM_CC)" $(ARM_FLAGS) -mfloat-abi=softfp -mfpu=fpv5-d16 -DWORKLOAD_FREERTOS $(FREERTOS_INCLUDES) -c "$<" -o $@
+
+build/workload-freertos-ram.elf: benchmark/workload.c benchmark/FreeRTOSConfig.h $(FREERTOS_KERNEL_SOURCES) build/freertos-port.o $(STARTUP_SOURCES) build/ram.ld Makefile
+	"$(ARM_CC)" $(ARM_FLAGS) -DWORKLOAD_FREERTOS $(FREERTOS_INCLUDES) $< $(FREERTOS_KERNEL_SOURCES) build/freertos-port.o $(STARTUP_SOURCES) \
 	    -Tbuild/ram.ld --specs=nosys.specs -Wl,--gc-sections -o $@
 
 build/%.bin: build/%.elf

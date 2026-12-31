@@ -1,9 +1,19 @@
 # STM32 RTOS kernel
 
-The NUCLEO-H723ZG bring-up demo toggles the green LED (PB0) every 250
-interrupts from a 1 kHz SysTick. The CPU sleeps between interrupts.
+A preemptive real-time operating system (RTOS) kernel for the STM32
+NUCLEO-H723ZG. It gives each task its own stack and runs the highest-priority
+task that is ready. Tasks can sleep until a future timer tick, freeing the CPU
+to run other tasks.
+
+The project measures how much CPU time a timing wheel saves when scheduling
+task wake-ups. The wheel puts each sleeper directly into a bucket for its
+wake-up tick. The benchmark compares that insertion with FreeRTOS's sorted
+list on the same STM32.
 
 ## Build and test
+
+The bring-up demo toggles the green LED (PB0) every 250 interrupts from a
+1 kHz SysTick. The CPU sleeps between interrupts.
 
 Install the Arm GNU toolchain and STM32CubeH7. The Makefile looks for the
 compiler on PATH or in STM32CubeIDE and uses the local STM32CubeH7 1.13.1
@@ -97,3 +107,37 @@ The benchmark uses synthetic queue entries, including loads beyond the current
 kernel's task limit. Cycles include the measurement wrapper. The timed region
 covers insertion only and excludes task blocking, wake-up, and context
 switching.
+
+## Live task handoff benchmark
+
+```sh
+make test workload
+python3 tools/run_ram_test.py workload-wheel
+python3 tools/run_ram_test.py workload-sorted
+python3 tools/run_ram_test.py workload-freertos
+```
+
+The same four integer-only tasks run on the NUCLEO-H723ZG at a 1 kHz tick.
+Two periodic workers filter generated sample data. A high-priority task
+blocks for 19 ticks after starting a cycle measurement. The lowest-priority
+task stops that measurement when it runs. This includes sleep insertion,
+ready-task selection, and context switching. It also includes any worker
+execution that intervenes before the lowest-priority task runs.
+
+The sorted-list control uses the same scheduler and Cortex-M port as the
+wheel build. The FreeRTOS V10.6.2 build uses its stock scheduler and Cortex-M7
+port. All three completed 128 measured handoffs and 351 and 189 jobs on the
+two workers, respectively. The runner exports each sample and flags samples
+with intervening worker jobs.
+
+| Firmware | Median cycles | p99 cycles | Max cycles | Linked data + BSS |
+| :--- | ---: | ---: | ---: | ---: |
+| Timing wheel | 388 | 1,695 | 2,969 | 7,508 B |
+| Same kernel, sorted sleep list | 450 | 1,790 | 3,075 | 5,484 B |
+| FreeRTOS | 526 | 1,891 | 3,266 | 6,752 B |
+
+The wheel saved 62 median cycles versus the same-kernel control, and the
+linked image used 2,024 more bytes of data and BSS. That RAM measurement
+includes the benchmark and static stacks. The timing starts before
+requesting the sleep and ends at the next task's measurement checkpoint.
+This experiment measures that handoff under a fixed workload.
