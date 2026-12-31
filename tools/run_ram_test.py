@@ -45,9 +45,11 @@ def main():
         "demo", nargs="?", default="bringup", choices=(
             "bringup", "cooperative", "preemptive", "sleep", "benchmark",
             "workload-wheel", "workload-sorted", "workload-freertos",
+            "slice-wheel", "slice-freertos",
         )
     )
     parser.add_argument("--tasks", type=int, default=4, help="workload task count")
+    parser.add_argument("--time-slicing", action="store_true")
     parser.add_argument("--ide", type=Path, default=Path("/Applications/STM32CubeIDE.app"))
     parser.add_argument("--port", type=int, default=61321)
     args = parser.parse_args()
@@ -57,9 +59,14 @@ def main():
     gdb = next(plugins.glob("*/tools/bin/arm-none-eabi-gdb"))
     programmer = next(plugins.glob("*/tools/bin/STM32_Programmer_CLI"))
     workload = args.demo.startswith("workload-")
+    slice_test = args.demo.startswith("slice-")
+    if args.time_slicing and not (workload or slice_test):
+        parser.error("--time-slicing only applies to workload and slice demos")
     if args.tasks != 4 and (not workload or not 2 <= args.tasks <= 63):
         parser.error("--tasks accepts 2 through 63 for workload demos")
     name = args.demo if args.tasks == 4 else f"{args.demo}-{args.tasks}"
+    if args.time_slicing:
+        name += "-slice"
     raw_workload = Path(f"build/{name}-results.bin")
     elf = Path(f"build/{name}-ram.elf")
     binary = elf.with_suffix(".bin")
@@ -67,6 +74,10 @@ def main():
         target = "ram-demo" if args.demo == "bringup" else args.demo
         if target.startswith("workload-"):
             target = f"workload WORKLOAD_TASKS={args.tasks}"
+        elif slice_test:
+            target = "slice-test"
+        if args.time_slicing:
+            target += " TIME_SLICING=1"
         parser.error(f"Run make {target} before starting the test")
 
     commands = [
@@ -117,6 +128,14 @@ def main():
             "if !$failed",
             "  dump binary memory build/benchmark-results.bin &results (&results + 1)",
             "end",
+        ]
+
+    elif slice_test:
+        commands += [
+            "hbreak slice_checkpoint",
+            "continue",
+            r'printf "Worker iterations: %u %u, turns: %u %u, window: %u cycles, error: %u\n", slice_iterations[0], slice_iterations[1], slice_turns[0], slice_turns[1], slice_elapsed, slice_error',
+            "set $failed = (slice_error != 0 || slice_elapsed == 0)",
         ]
 
     else:

@@ -3,6 +3,10 @@
 
 #include "stm32h7xx.h"
 
+#ifndef RTOS_TIME_SLICING
+#define RTOS_TIME_SLICING 0
+#endif
+
 enum { FRAME_WORDS = 16, MIN_STACK_WORDS = 64, TICK_HZ = 1000 };
 
 extern const uint32_t g_pfnVectors[];
@@ -139,8 +143,16 @@ void SysTick_Handler(void)
         task_bits_t at_or_below_current = current->peers | (current->bit - 1u);
         if ((due & ~at_or_below_current) != 0) {
             request_switch();
+            return;
         }
     }
+
+#if RTOS_TIME_SLICING
+    const struct task *current = &tasks[current_task];
+    if ((ready_tasks & current->peers & ~current->bit) != 0) {
+        request_switch();
+    }
+#endif
 }
 
 /* These routines run in handler mode on the main stack. */

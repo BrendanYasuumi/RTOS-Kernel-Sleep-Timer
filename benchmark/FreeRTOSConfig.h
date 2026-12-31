@@ -15,7 +15,10 @@
 #define configCPU_CLOCK_HZ SystemCoreClock
 #define configTICK_RATE_HZ 1000
 #define configUSE_PORT_OPTIMISED_TASK_SELECTION 1
-#define configUSE_TIME_SLICING 0
+#ifndef RTOS_TIME_SLICING
+#define RTOS_TIME_SLICING 0
+#endif
+#define configUSE_TIME_SLICING RTOS_TIME_SLICING
 #define configSUPPORT_STATIC_ALLOCATION 1
 #define configSUPPORT_DYNAMIC_ALLOCATION 0
 #define configKERNEL_INTERRUPT_PRIORITY 0xf0

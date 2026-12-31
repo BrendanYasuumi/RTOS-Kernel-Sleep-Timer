@@ -195,3 +195,41 @@ checksums matched at each task count. At 63 tasks, linked data and BSS
 occupied 40,924 bytes for the wheel build, 39,388 bytes for its
 sorted-list control, and 43,192 bytes for FreeRTOS. These figures include
 the application, static stacks, and measurement buffers.
+
+## Optional time slicing
+
+Set `TIME_SLICING=1` for the benchmark builds to rotate ready tasks of the
+same priority at tick boundaries. The kernel passes this build option as
+`RTOS_TIME_SLICING`, which defaults to 0. A higher-priority wake-up still
+takes precedence. The FreeRTOS build uses the same setting.
+
+```sh
+make slice-test TIME_SLICING=1
+python3 tools/run_ram_test.py slice-wheel --time-slicing
+python3 tools/run_ram_test.py slice-freertos --time-slicing
+
+make workload WORKLOAD_TASKS=63 TIME_SLICING=1
+python3 tools/run_ram_test.py workload-wheel --tasks 63 --time-slicing
+python3 tools/run_ram_test.py workload-freertos --tasks 63 --time-slicing
+```
+
+The fairness test runs two CPU-bound peers and a higher-priority monitor
+that blocks for 240 ticks. Neither peer yields. With slicing off, one
+peer got all the work on both kernels. With slicing on, the results were:
+
+| Kernel | Iterations, A / B | Observed turns, A / B |
+| :--- | ---: | ---: |
+| Timing wheel | 1,275,328 / 1,275,322 | 119 / 120 |
+| FreeRTOS | 1,272,630 / 1,272,948 | 119 / 120 |
+
+The filter workload measures sleep-to-observer handoff separately:
+
+| Application tasks | Timing wheel median / p99 | FreeRTOS median / p99 |
+| ---: | ---: | ---: |
+| 4 | 263 / 1,478 cycles | 601 / 2,008 cycles |
+| 63 | 3,819.5 / 16,530 cycles | 6,319.5 / 24,881 cycles |
+
+Both 63-task builds completed 27,088 background jobs with matching
+checksums. The CPU-bound fairness test demonstrates periodic rotation.
+The filter workers block frequently, so the handoff results describe
+performance with the policy enabled for that workload.
