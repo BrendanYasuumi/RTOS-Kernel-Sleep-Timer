@@ -9,7 +9,19 @@
 #include "rtos.h"
 #endif
 
-enum { APP_TASKS = 4, STACK_WORDS = 128, WORKLOAD_SAMPLES = 128 };
+#ifndef WORKLOAD_TASKS
+#define WORKLOAD_TASKS 4
+#endif
+
+_Static_assert(WORKLOAD_TASKS >= 2 && WORKLOAD_TASKS <= 31,
+               "The workload supports 2–31 application tasks");
+enum {
+    APP_TASKS = WORKLOAD_TASKS,
+    BACKGROUND_TASKS = APP_TASKS - 2,
+    CHANNEL_SLOTS = BACKGROUND_TASKS > 0 ? BACKGROUND_TASKS : 1,
+    STACK_WORDS = 128,
+    WORKLOAD_SAMPLES = 256,
+};
 
 #ifdef WORKLOAD_FREERTOS
 typedef StackType_t task_stack_word_t;
@@ -21,6 +33,8 @@ typedef uint32_t task_stack_word_t;
 static _Alignas(8) task_stack_word_t stacks[APP_TASKS][STACK_WORDS];
 
 struct workload_results {
+    uint32_t total_background_jobs;
+    uint32_t checksum;
     uint32_t handoff_cycles[WORKLOAD_SAMPLES];
     uint32_t background_during_handoff[WORKLOAD_SAMPLES];
 };
@@ -29,8 +43,9 @@ struct workload_results workload_results;
 volatile uint32_t workload_error;
 volatile uint32_t workload_complete;
 volatile uint32_t samples_captured;
-volatile uint32_t background_jobs[2];
-volatile uint32_t background_checksum[2];
+static uint32_t channels[CHANNEL_SLOTS];
+static volatile uint32_t background_jobs[CHANNEL_SLOTS];
+static volatile uint32_t background_checksum[CHANNEL_SLOTS];
 
 static volatile bool handoff_pending;
 static uint32_t handoff_start;
@@ -70,7 +85,13 @@ static void task_delay(uint32_t ticks)
 
 static uint32_t count_background_jobs(void)
 {
-    return background_jobs[0] + background_jobs[1];
+    uint32_t total = 0;
+#if WORKLOAD_TASKS > 2
+    for (unsigned channel = 0; channel < BACKGROUND_TASKS; ++channel) {
+        total += background_jobs[channel];
+    }
+#endif
+    return total;
 }
 
 /* Model a periodic filter using a reproducible integer input stream. */
@@ -79,6 +100,7 @@ static void background(void *argument)
     unsigned channel = *(const unsigned *)argument;
     uint32_t input = 123u + channel;
     uint32_t filtered = 0;
+    uint32_t period = 7u + (6u * channel) % 11u;
     for (;;) {
         for (unsigned sample = 0; sample < 64; ++sample) {
             input = input * 1664525u + 1013904223u;
@@ -86,14 +108,14 @@ static void background(void *argument)
         }
         background_checksum[channel] = filtered;
         ++background_jobs[channel];
-        task_delay(channel == 0 ? 7u : 13u);
+        task_delay(period);
     }
 }
 
 static void producer(void *argument)
 {
     (void)argument;
-    task_delay(19); /* Let both periodic workers and the observer start. */
+    task_delay(19); /* Let the workers and the observer start. */
 
     for (unsigned sample = 0; sample < WORKLOAD_SAMPLES; ++sample) {
         if (handoff_pending) {
@@ -105,10 +127,20 @@ static void producer(void *argument)
         task_delay(19);
     }
 
-    if (samples_captured != WORKLOAD_SAMPLES ||
-        background_jobs[0] == 0 || background_jobs[1] == 0) {
+    if (samples_captured != WORKLOAD_SAMPLES) {
         fail(3);
     }
+
+#if WORKLOAD_TASKS > 2
+    for (unsigned channel = 0; channel < BACKGROUND_TASKS; ++channel) {
+        if (background_jobs[channel] == 0) {
+            fail(3);
+        }
+        workload_results.checksum = workload_results.checksum * 33u +
+                                    background_checksum[channel];
+    }
+#endif
+    workload_results.total_background_jobs = count_background_jobs();
     workload_complete = 1;
     workload_checkpoint();
 }
@@ -146,10 +178,6 @@ void vApplicationGetIdleTaskMemory(StaticTask_t **control, StackType_t **stack,
 
 int main(void)
 {
-    static const unsigned channels[] = {0, 1};
-    static void (*const entries[])(void *) = {observer, background, background, producer};
-    void *const arguments[] = {NULL, (void *)&channels[1], (void *)&channels[0], NULL};
-
     SystemCoreClockUpdate();
     CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
     *(volatile uint32_t *)(DWT_BASE + 0xfb0u) = UINT32_C(0xc5acce55);
@@ -161,13 +189,23 @@ int main(void)
     }
 
     for (unsigned task = 0; task < APP_TASKS; ++task) {
+        void (*entry)(void *) = observer;
+        void *argument = NULL;
+        if (task == APP_TASKS - 1) {
+            entry = producer;
+        } else if (task != 0) {
+            unsigned channel = APP_TASKS - 2u - task;
+            channels[channel] = channel;
+            argument = &channels[channel];
+            entry = background;
+        }
 #ifdef WORKLOAD_FREERTOS
-        if (xTaskCreateStatic(entries[task], "bench", STACK_WORDS, arguments[task],
+        if (xTaskCreateStatic(entry, "bench", STACK_WORDS, argument,
                               task + 1u, stacks[task], &controls[task]) == NULL) {
             fail(6);
         }
 #else
-        if (!rtos_add_task(entries[task], arguments[task], stacks[task],
+        if (!rtos_add_task(entry, argument, stacks[task],
                            STACK_WORDS, task + 1u)) {
             fail(6);
         }

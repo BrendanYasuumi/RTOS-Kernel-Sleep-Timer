@@ -3,10 +3,15 @@
 
 #include "stm32h7xx.h"
 
-enum { MAX_TASKS = 4, FRAME_WORDS = 16, MIN_STACK_WORDS = 64, TICK_HZ = 1000 };
+#ifndef RTOS_MAX_TASKS
+#define RTOS_MAX_TASKS 4u
+#endif
+
+_Static_assert(RTOS_MAX_TASKS > 0, "At least one application task is required");
+enum { FRAME_WORDS = 16, MIN_STACK_WORDS = 64, TICK_HZ = 1000 };
 
 extern const uint32_t g_pfnVectors[];
-static struct task tasks[MAX_TASKS + 1];
+static struct task tasks[RTOS_MAX_TASKS + 1];
 static struct sleep_wheel wheel;
 static _Alignas(8) uint32_t idle_stack[MIN_STACK_WORDS];
 static size_t task_count;
@@ -48,7 +53,7 @@ static void add_task(rtos_entry_t entry, void *argument, uint32_t *stack,
 bool rtos_add_task(rtos_entry_t entry, void *argument, uint32_t *stack,
                    size_t words, unsigned priority)
 {
-    if (started || task_count == MAX_TASKS || entry == NULL || stack == NULL ||
+    if (started || task_count == RTOS_MAX_TASKS || entry == NULL || stack == NULL ||
         ((uintptr_t)stack & 7u) != 0 || words < MIN_STACK_WORDS || priority == 0) {
         return false;
     }

@@ -1,4 +1,7 @@
 CC ?= cc
+WORKLOAD_TASKS ?= 4
+WORKLOAD_SUFFIX = $(if $(filter 4,$(WORKLOAD_TASKS)),,-$(WORKLOAD_TASKS))
+WORKLOAD_FLAGS = -DWORKLOAD_TASKS=$(WORKLOAD_TASKS) -DRTOS_MAX_TASKS=$(WORKLOAD_TASKS)
 ARM_CC ?= $(shell command -v arm-none-eabi-gcc || \
                   find /Applications/STM32CubeIDE.app -name arm-none-eabi-gcc -print -quit 2>/dev/null)
 ARM_OBJCOPY ?= $(dir $(ARM_CC))arm-none-eabi-objcopy
@@ -30,7 +33,7 @@ cooperative: build/cooperative-ram.bin
 preemptive: build/preemptive-ram.bin
 sleep: build/sleep-ram.bin
 benchmark: build/benchmark-ram.bin
-workload: build/workload-wheel-ram.bin build/workload-sorted-ram.bin build/workload-freertos-ram.bin
+workload: build/workload-wheel$(WORKLOAD_SUFFIX)-ram.bin build/workload-sorted$(WORKLOAD_SUFFIX)-ram.bin build/workload-freertos$(WORKLOAD_SUFFIX)-ram.bin
 test: build/scheduler-test build/sorted-test
 	./build/scheduler-test
 	./build/sorted-test
@@ -71,13 +74,13 @@ build/benchmark-ram.elf: benchmark/queue.c benchmark/FreeRTOSConfig.h src/sleep_
 	    benchmark/queue.c src/sleep_queue.c "$(FREERTOS)/list.c" $(STARTUP_SOURCES) \
 	    -Tbuild/ram.ld --specs=nosys.specs -Wl,--gc-sections -o $@
 
-build/workload-wheel-ram.elf: benchmark/workload.c $(KERNEL_SOURCES) $(KERNEL_HEADERS) $(STARTUP_SOURCES) build/ram.ld Makefile
-	"$(ARM_CC)" $(ARM_FLAGS) -Iinclude $< $(KERNEL_SOURCES) $(STARTUP_SOURCES) \
+build/workload-wheel$(WORKLOAD_SUFFIX)-ram.elf: benchmark/workload.c $(KERNEL_SOURCES) $(KERNEL_HEADERS) $(STARTUP_SOURCES) build/ram.ld Makefile
+	"$(ARM_CC)" $(ARM_FLAGS) $(WORKLOAD_FLAGS) -Iinclude $< $(KERNEL_SOURCES) $(STARTUP_SOURCES) \
 	    -Tbuild/ram.ld --specs=nosys.specs -Wl,--gc-sections -o $@
 
 SORTED_KERNEL_SOURCES = $(filter-out src/sleep_queue.c,$(KERNEL_SOURCES)) benchmark/sorted_sleep.c
-build/workload-sorted-ram.elf: benchmark/workload.c $(SORTED_KERNEL_SOURCES) $(KERNEL_HEADERS) $(STARTUP_SOURCES) build/ram.ld Makefile
-	"$(ARM_CC)" $(ARM_FLAGS) -DRTOS_BENCH_SORTED -Iinclude -Isrc $< $(SORTED_KERNEL_SOURCES) $(STARTUP_SOURCES) \
+build/workload-sorted$(WORKLOAD_SUFFIX)-ram.elf: benchmark/workload.c $(SORTED_KERNEL_SOURCES) $(KERNEL_HEADERS) $(STARTUP_SOURCES) build/ram.ld Makefile
+	"$(ARM_CC)" $(ARM_FLAGS) $(WORKLOAD_FLAGS) -DRTOS_BENCH_SORTED -Iinclude -Isrc $< $(SORTED_KERNEL_SOURCES) $(STARTUP_SOURCES) \
 	    -Tbuild/ram.ld --specs=nosys.specs -Wl,--gc-sections -o $@
 
 FREERTOS_KERNEL_SOURCES = $(FREERTOS)/tasks.c $(FREERTOS)/list.c
@@ -86,8 +89,8 @@ build/freertos-port.o: $(FREERTOS_PORT)/port.c benchmark/FreeRTOSConfig.h Makefi
 	mkdir -p build
 	"$(ARM_CC)" $(ARM_FLAGS) -mfloat-abi=softfp -mfpu=fpv5-d16 -DWORKLOAD_FREERTOS $(FREERTOS_INCLUDES) -c "$<" -o $@
 
-build/workload-freertos-ram.elf: benchmark/workload.c benchmark/FreeRTOSConfig.h $(FREERTOS_KERNEL_SOURCES) build/freertos-port.o $(STARTUP_SOURCES) build/ram.ld Makefile
-	"$(ARM_CC)" $(ARM_FLAGS) -DWORKLOAD_FREERTOS $(FREERTOS_INCLUDES) $< $(FREERTOS_KERNEL_SOURCES) build/freertos-port.o $(STARTUP_SOURCES) \
+build/workload-freertos$(WORKLOAD_SUFFIX)-ram.elf: benchmark/workload.c benchmark/FreeRTOSConfig.h $(FREERTOS_KERNEL_SOURCES) build/freertos-port.o $(STARTUP_SOURCES) build/ram.ld Makefile
+	"$(ARM_CC)" $(ARM_FLAGS) $(WORKLOAD_FLAGS) -DWORKLOAD_FREERTOS $(FREERTOS_INCLUDES) $< $(FREERTOS_KERNEL_SOURCES) build/freertos-port.o $(STARTUP_SOURCES) \
 	    -Tbuild/ram.ld --specs=nosys.specs -Wl,--gc-sections -o $@
 
 build/%.bin: build/%.elf

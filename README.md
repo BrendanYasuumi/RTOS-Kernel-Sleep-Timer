@@ -110,34 +110,47 @@ switching.
 
 ## Live task handoff benchmark
 
+The benchmark compares the timing wheel, a sorted-list control in the same
+kernel, and stock FreeRTOS V10.6.2 on the NUCLEO-H723ZG at a 1 kHz tick.
+A high-priority task starts a cycle measurement and requests a 19-tick
+sleep. The lowest-priority task stops the measurement when it runs. This
+includes insertion, ready-task selection, context switching, and any
+higher-priority worker jobs that run before the lowest-priority task.
+
+Set the application task count when building and running the workload:
+
 ```sh
-make test workload
-python3 tools/run_ram_test.py workload-wheel
-python3 tools/run_ram_test.py workload-sorted
-python3 tools/run_ram_test.py workload-freertos
+make workload WORKLOAD_TASKS=16
+python3 tools/run_ram_test.py workload-wheel --tasks 16
+python3 tools/run_ram_test.py workload-sorted --tasks 16
+python3 tools/run_ram_test.py workload-freertos --tasks 16
 ```
 
-The same four integer-only tasks run on the NUCLEO-H723ZG at a 1 kHz tick.
-Two periodic workers filter generated sample data. A high-priority task
-blocks for 19 ticks after starting a cycle measurement. The lowest-priority
-task stops that measurement when it runs. This includes sleep insertion,
-ready-task selection, and context switching. It also includes any worker
-execution that intervenes before the lowest-priority task runs.
+The expanded benchmark has two measurement tasks and adds periodic workers
+to reach each requested count. Counts exclude the idle task. Each worker
+runs the same integer filter at a fixed period between 7 and 17 ticks,
+depending on its channel. The benchmark builds size the task table and
+static stacks for the requested count. Other kernel builds default to
+four application tasks.
 
-The sorted-list control uses the same scheduler and Cortex-M port as the
-wheel build. The FreeRTOS V10.6.2 build uses its stock scheduler and Cortex-M7
-port. All three completed 128 measured handoffs and 351 and 189 jobs on the
-two workers, respectively. The runner exports each sample and flags samples
-with intervening worker jobs.
+Each cell below reports median / p99 handoff cycles over 256 samples.
+Completed worker jobs and the final worker output checksum matched across
+the three builds at each load. The four- and 31-task cases repeated
+with the same reported medians and p99 values.
 
-| Firmware | Median cycles | p99 cycles | Max cycles | Linked data + BSS |
-| :--- | ---: | ---: | ---: | ---: |
-| Timing wheel | 388 | 1,695 | 2,969 | 7,508 B |
-| Same kernel, sorted sleep list | 450 | 1,790 | 3,075 | 5,484 B |
-| FreeRTOS | 526 | 1,891 | 3,266 | 6,752 B |
+| Live application tasks | Timing wheel | Sorted list, same kernel | FreeRTOS | Worker jobs per build |
+| ---: | ---: | ---: | ---: | ---: |
+| 2 | 397 / 408 | 413 / 413 | 510 / 535 | 0 |
+| 4 | 393 / 1738 | 441 / 1828 | 507 / 1852 | 1,074 |
+| 8 | 458 / 4531 | 516 / 4792 | 603 / 3404 | 2,903 |
+| 16 | 2013 / 9395 | 2386 / 10522 | 1560 / 6123 | 6,522 |
+| 31 | 4075 / 20409 | 5292 / 23967 | 2632 / 11254 | 13,066 |
 
-The wheel saved 62 median cycles versus the same-kernel control, and the
-linked image used 2,024 more bytes of data and BSS. That RAM measurement
-includes the benchmark and static stacks. The timing starts before
-requesting the sleep and ends at the next task's measurement checkpoint.
-This experiment measures that handoff under a fixed workload.
+The timing wheel lowered median handoff time relative to the same-kernel
+sorted list at every tested count. FreeRTOS had lower median handoff time
+at 16 and 31 tasks and lower p99 at 8, 16, and 31 tasks. At 31 tasks, the
+timing-wheel image used 1,920 more bytes of linked data and BSS than the
+sorted-list control. That figure includes the benchmark and static stacks.
+
+The runner saves raw cycles and worker-interference flags in the
+corresponding `build/workload-*-results.bin` files.

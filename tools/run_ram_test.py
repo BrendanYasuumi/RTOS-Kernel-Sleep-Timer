@@ -47,6 +47,7 @@ def main():
             "workload-wheel", "workload-sorted", "workload-freertos",
         )
     )
+    parser.add_argument("--tasks", type=int, default=4, help="workload task count")
     parser.add_argument("--ide", type=Path, default=Path("/Applications/STM32CubeIDE.app"))
     parser.add_argument("--port", type=int, default=61321)
     args = parser.parse_args()
@@ -55,12 +56,17 @@ def main():
     server = next(plugins.glob("*/tools/bin/ST-LINK_gdbserver"))
     gdb = next(plugins.glob("*/tools/bin/arm-none-eabi-gdb"))
     programmer = next(plugins.glob("*/tools/bin/STM32_Programmer_CLI"))
-    elf = Path(f"build/{args.demo}-ram.elf")
+    workload = args.demo.startswith("workload-")
+    if args.tasks != 4 and (not workload or not 2 <= args.tasks <= 31):
+        parser.error("--tasks accepts 2 through 31 for workload demos")
+    name = args.demo if args.tasks == 4 else f"{args.demo}-{args.tasks}"
+    raw_workload = Path(f"build/{name}-results.bin")
+    elf = Path(f"build/{name}-ram.elf")
     binary = elf.with_suffix(".bin")
     if not elf.is_file() or not binary.is_file():
         target = "ram-demo" if args.demo == "bringup" else args.demo
         if target.startswith("workload-"):
-            target = "workload"
+            target = f"workload WORKLOAD_TASKS={args.tasks}"
         parser.error(f"Run make {target} before starting the test")
 
     commands = [
@@ -117,10 +123,10 @@ def main():
         commands += [
             "hbreak workload_checkpoint",
             "continue",
-            r'printf "Handoffs: %u, background jobs: %u %u, error: %u\n", samples_captured, background_jobs[0], background_jobs[1], workload_error',
-            "set $failed = (workload_complete != 1 || workload_error != 0 || samples_captured != 128)",
+            r'printf "Handoffs: %u, background jobs: %u, checksum: %u, error: %u\n", samples_captured, workload_results.total_background_jobs, workload_results.checksum, workload_error',
+            "set $failed = (workload_complete != 1 || workload_error != 0 || samples_captured != sizeof(workload_results.handoff_cycles) / sizeof(workload_results.handoff_cycles[0]))",
             "if !$failed",
-            f"  dump binary memory build/{args.demo}-results.bin &workload_results (&workload_results + 1)",
+            f"  dump binary memory {raw_workload} &workload_results (&workload_results + 1)",
             "end",
         ]
 
@@ -137,14 +143,16 @@ def main():
 
     if args.demo == "benchmark":
         print_benchmark(Path("build/benchmark-results.bin"))
-    elif args.demo.startswith("workload-"):
-        print_workload(Path(f"build/{args.demo}-results.bin"))
+    elif workload:
+        print_workload(raw_workload)
 
 
 def print_workload(path):
-    samples = 128
-    timing = struct.unpack(f"<{2 * samples}I", path.read_bytes())
-    handoffs, interference = timing[:samples], timing[samples:]
+    words = [word for (word,) in struct.iter_unpack("<I", path.read_bytes())]
+    if len(words) < 4 or len(words) % 2 != 0:
+        raise ValueError("Invalid workload result size")
+    samples = (len(words) - 2) // 2
+    handoffs, interference = words[2:2 + samples], words[2 + samples:]
     quiet = [cycles for cycles, jobs in zip(handoffs, interference) if jobs == 0]
     for label, values in (("All", handoffs), ("No intervening worker jobs", quiet)):
         if not values:
