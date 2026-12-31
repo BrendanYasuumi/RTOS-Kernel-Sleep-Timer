@@ -34,9 +34,11 @@ preemptive: build/preemptive-ram.bin
 sleep: build/sleep-ram.bin
 benchmark: build/benchmark-ram.bin
 workload: build/workload-wheel$(WORKLOAD_SUFFIX)-ram.bin build/workload-sorted$(WORKLOAD_SUFFIX)-ram.bin build/workload-freertos$(WORKLOAD_SUFFIX)-ram.bin
-test: build/scheduler-test build/sorted-test
+test: build/scheduler-test build/sorted-test build/scheduler-test-wide build/sorted-test-wide
 	./build/scheduler-test
 	./build/sorted-test
+	./build/scheduler-test-wide
+	./build/sorted-test-wide
 
 build/scheduler-test: tests/scheduler_test.c $(SCHEDULER_SOURCES) $(KERNEL_HEADERS)
 	mkdir -p build
@@ -45,6 +47,14 @@ build/scheduler-test: tests/scheduler_test.c $(SCHEDULER_SOURCES) $(KERNEL_HEADE
 build/sorted-test: tests/scheduler_test.c src/scheduler.c benchmark/sorted_sleep.c $(KERNEL_HEADERS)
 	mkdir -p build
 	$(CC) -std=c11 -Wall -Wextra -Werror -DRTOS_BENCH_SORTED -Iinclude -Isrc $(filter %.c,$^) -o $@
+
+build/scheduler-test-wide: tests/scheduler_test.c $(SCHEDULER_SOURCES) $(KERNEL_HEADERS)
+	mkdir -p build
+	$(CC) -std=c11 -Wall -Wextra -Werror -DRTOS_MAX_TASKS=63 -Iinclude -Isrc $(filter %.c,$^) -o $@
+
+build/sorted-test-wide: tests/scheduler_test.c src/scheduler.c benchmark/sorted_sleep.c $(KERNEL_HEADERS)
+	mkdir -p build
+	$(CC) -std=c11 -Wall -Wextra -Werror -DRTOS_MAX_TASKS=63 -DRTOS_BENCH_SORTED -Iinclude -Isrc $(filter %.c,$^) -o $@
 
 build/bringup.elf: $(SOURCES) $(FLASH_LINKER) Makefile
 	mkdir -p build

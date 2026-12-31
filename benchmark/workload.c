@@ -13,8 +13,8 @@
 #define WORKLOAD_TASKS 4
 #endif
 
-_Static_assert(WORKLOAD_TASKS >= 2 && WORKLOAD_TASKS <= 31,
-               "The workload supports 2–31 application tasks");
+_Static_assert(WORKLOAD_TASKS >= 2 && WORKLOAD_TASKS <= 63,
+               "The workload supports 2–63 application tasks");
 enum {
     APP_TASKS = WORKLOAD_TASKS,
     BACKGROUND_TASKS = APP_TASKS - 2,
@@ -176,6 +176,23 @@ void vApplicationGetIdleTaskMemory(StaticTask_t **control, StackType_t **stack,
 }
 #endif
 
+static unsigned task_priority(unsigned task)
+{
+#if WORKLOAD_TASKS > 31
+    /* Leave the endpoints at unique priorities. Spread workers over the
+     * other 29 application levels in both kernels. */
+    if (task == 0) {
+        return 1;
+    }
+    if (task == APP_TASKS - 1) {
+        return 31;
+    }
+    return 2u + (task - 1u) * 29u / BACKGROUND_TASKS;
+#else
+    return task + 1u;
+#endif
+}
+
 int main(void)
 {
     SystemCoreClockUpdate();
@@ -201,12 +218,12 @@ int main(void)
         }
 #ifdef WORKLOAD_FREERTOS
         if (xTaskCreateStatic(entry, "bench", STACK_WORDS, argument,
-                              task + 1u, stacks[task], &controls[task]) == NULL) {
+                              task_priority(task), stacks[task], &controls[task]) == NULL) {
             fail(6);
         }
 #else
         if (!rtos_add_task(entry, argument, stacks[task],
-                           STACK_WORDS, task + 1u)) {
+                           STACK_WORDS, task_priority(task))) {
             fail(6);
         }
 #endif

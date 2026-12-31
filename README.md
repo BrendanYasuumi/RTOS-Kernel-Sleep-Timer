@@ -50,8 +50,10 @@ In preemptive mode the kernel runs the highest-priority ready task. A task
 can block until the next SysTick with `rtos_wait_for_tick()`. When the tick
 makes a higher-priority task ready, the handler requests PendSV and the
 existing context switch restores the higher-priority task. Tasks at equal
-priority can rotate by yielding. A 32-bit ready bitmap ranks tasks by
-priority and finds the highest ready entry without scanning the task table.
+priority can rotate by yielding. A ready bitmap ranks tasks by priority and
+finds the highest ready entry without scanning the task table. Builds with
+up to 31 application tasks use one 32-bit word. A build with 32–63
+application tasks uses two words, including space for the idle task.
 Equal-priority tasks keep registration order when taking turns.
 
 ```sh
@@ -68,8 +70,8 @@ while the low-priority task is spinning without yielding.
 `rtos_sleep(ticks)` accepts delays from 1 to 255 ticks in preemptive mode.
 The kernel sets the task's bit in one of 256 buckets indexed by its wake
 tick. SysTick merges the due bucket into the ready bitmap in one operation.
-The bucket array occupies 1 KiB on the STM32. A task that becomes ready can
-preempt a lower-priority task.
+The bucket array occupies 1 KiB in one-word builds and 2 KiB in two-word
+builds. A task that becomes ready can preempt a lower-priority task.
 
 ```sh
 make test sleep
@@ -163,3 +165,33 @@ benchmark and static stacks.
 
 The runner saves raw cycles and worker-interference flags in the
 corresponding `build/workload-*-results.bin` files.
+
+### More than 31 application tasks
+
+FreeRTOS's optimized priority selection uses up to 32 priority levels.
+Multiple tasks can share a level. To compare larger workloads, all three
+builds assign distinct priorities to the measurement tasks and share the
+29 intermediate priorities among the workers. SysTick and the worker
+periods use the same configuration in all builds.
+
+```sh
+make test workload WORKLOAD_TASKS=63
+python3 tools/run_ram_test.py workload-wheel --tasks 63
+python3 tools/run_ram_test.py workload-sorted --tasks 63
+python3 tools/run_ram_test.py workload-freertos --tasks 63
+```
+
+| Live application tasks | Timing wheel | Sorted list, same kernel | FreeRTOS | Worker jobs per build |
+| ---: | ---: | ---: | ---: | ---: |
+| 31 | 1629 / 7758 | 2840 / 11319 | 2647 / 11327 | 13,066 |
+| 32 | 1696 / 8696 | 2107 / 9962 | 2645 / 12274 | 13,372 |
+| 48 | 3155 / 12292 | 3977.5 / 14926 | 4866 / 17962 | 20,422 |
+| 63 | 3864.5 / 16670 | 5408.5 / 21342 | 6342 / 24981 | 27,088 |
+
+The figures are median / p99 handoff cycles over 256 samples. The 31-task
+row uses the one-word build and distinct task priorities. The 32-, 48-,
+and 63-task rows use shared worker priorities. Job counts and final
+checksums matched at each task count. At 63 tasks, linked data and BSS
+occupied 40,924 bytes for the wheel build, 39,388 bytes for its
+sorted-list control, and 43,192 bytes for FreeRTOS. These figures include
+the application, static stacks, and measurement buffers.

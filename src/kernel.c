@@ -3,12 +3,6 @@
 
 #include "stm32h7xx.h"
 
-#ifndef RTOS_MAX_TASKS
-#define RTOS_MAX_TASKS 4u
-#endif
-
-_Static_assert(RTOS_MAX_TASKS > 0 && RTOS_MAX_TASKS < SCHEDULER_MAX_TASKS,
-               "The ready bitmap holds up to 31 application tasks and idle");
 enum { FRAME_WORDS = 16, MIN_STACK_WORDS = 64, TICK_HZ = 1000 };
 
 extern const uint32_t g_pfnVectors[];
@@ -17,7 +11,7 @@ static struct sleep_wheel wheel;
 static _Alignas(8) uint32_t idle_stack[MIN_STACK_WORDS];
 static size_t task_count;
 static size_t current_task;
-static uint32_t ready_tasks;
+static task_bits_t ready_tasks;
 static bool started;
 static enum rtos_mode scheduling_mode;
 
@@ -138,11 +132,11 @@ uint32_t rtos_tick_count(void)
 
 void SysTick_Handler(void)
 {
-    uint32_t due = scheduler_tick(&wheel);
+    task_bits_t due = scheduler_tick(&wheel);
     if (due != 0) {
         ready_tasks |= due;
         const struct task *current = &tasks[current_task];
-        uint32_t at_or_below_current = current->peers | (current->bit - 1u);
+        task_bits_t at_or_below_current = current->peers | (current->bit - 1u);
         if ((due & ~at_or_below_current) != 0) {
             request_switch();
         }

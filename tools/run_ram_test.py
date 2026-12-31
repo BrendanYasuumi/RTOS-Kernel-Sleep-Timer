@@ -57,8 +57,8 @@ def main():
     gdb = next(plugins.glob("*/tools/bin/arm-none-eabi-gdb"))
     programmer = next(plugins.glob("*/tools/bin/STM32_Programmer_CLI"))
     workload = args.demo.startswith("workload-")
-    if args.tasks != 4 and (not workload or not 2 <= args.tasks <= 31):
-        parser.error("--tasks accepts 2 through 31 for workload demos")
+    if args.tasks != 4 and (not workload or not 2 <= args.tasks <= 63):
+        parser.error("--tasks accepts 2 through 63 for workload demos")
     name = args.demo if args.tasks == 4 else f"{args.demo}-{args.tasks}"
     raw_workload = Path(f"build/{name}-results.bin")
     elf = Path(f"build/{name}-ram.elf")
