@@ -39,7 +39,7 @@ def debug_server(server, programmer, port, log_path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "demo", nargs="?", default="bringup", choices=("bringup", "cooperative", "preemptive")
+        "demo", nargs="?", default="bringup", choices=("bringup", "cooperative", "preemptive", "sleep")
     )
     parser.add_argument("--ide", type=Path, default=Path("/Applications/STM32CubeIDE.app"))
     parser.add_argument("--port", type=int, default=61321)
@@ -78,12 +78,20 @@ def main():
             "set $failed = (cooperative_error != 0 || turns != 128 || resumes[0] != 64 || resumes[1] != 64)",
         ]
 
-    else:
+    elif args.demo == "preemptive":
         commands += [
             "hbreak preemption_checkpoint",
             "continue",
             r'printf "Preemptive wake-ups: %u, low-priority iterations: %u, error: %u\n", wakeups, low_iterations, preemption_error',
             "set $failed = (preemption_error != 0 || wakeups != 32 || low_iterations == 0)",
+        ]
+
+    else:
+        commands += [
+            "hbreak sleep_checkpoint",
+            "continue",
+            r'printf "Sleep checks: %u, elapsed ticks: %u %u %u %u, error: %u\n", sleep_checks, sleep_elapsed[0], sleep_elapsed[1], sleep_elapsed[2], sleep_elapsed[3], sleep_error',
+            "set $failed = (sleep_error != 0 || sleep_checks != 4 || sleep_iterations == 0)",
         ]
 
     commands += [

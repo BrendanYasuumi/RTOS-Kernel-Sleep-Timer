@@ -7,6 +7,7 @@ enum { MAX_TASKS = 4, FRAME_WORDS = 16, MIN_STACK_WORDS = 64, TICK_HZ = 1000 };
 
 extern const uint32_t g_pfnVectors[];
 static struct task tasks[MAX_TASKS + 1];
+static struct sleep_wheel wheel;
 static _Alignas(8) uint32_t idle_stack[MIN_STACK_WORDS];
 static size_t task_count;
 static size_t current_task;
@@ -99,7 +100,7 @@ void rtos_yield(void)
     }
 }
 
-bool rtos_wait_for_tick(void)
+bool rtos_sleep(uint32_t ticks)
 {
     if (!started || scheduling_mode != RTOS_PREEMPTIVE || __get_IPSR() != 0 ||
         __get_PRIMASK() != 0 || __get_BASEPRI() != 0 || __get_FAULTMASK() != 0) {
@@ -107,16 +108,28 @@ bool rtos_wait_for_tick(void)
     }
 
     __disable_irq();
-    tasks[current_task].waiting_for_tick = true;
-    request_switch();
+    bool blocked = scheduler_sleep(&wheel, &tasks[current_task], ticks);
+    if (blocked) {
+        request_switch();
+    }
     __enable_irq();
     __ISB();
-    return true;
+    return blocked;
+}
+
+bool rtos_wait_for_tick(void)
+{
+    return rtos_sleep(1);
+}
+
+uint32_t rtos_tick_count(void)
+{
+    return wheel.tick;
 }
 
 void SysTick_Handler(void)
 {
-    scheduler_tick(tasks, task_count);
+    scheduler_tick(&wheel);
     size_t next = scheduler_pick(tasks, task_count, current_task);
     if (tasks[next].priority > tasks[current_task].priority) {
         request_switch();

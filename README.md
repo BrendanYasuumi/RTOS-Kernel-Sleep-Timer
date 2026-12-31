@@ -50,3 +50,20 @@ python3 tools/run_ram_test.py preemptive
 The host test checks ready-task selection, priority order, and the tick
 wake-up. The RAM demo checks that the high-priority task repeatedly wakes
 while the low-priority task is spinning without yielding.
+
+## Timed sleep
+
+`rtos_sleep(ticks)` accepts delays from 1 to 255 ticks in preemptive mode.
+The kernel appends the task to one of 256 buckets indexed by its wake tick.
+SysTick advances the wheel and makes the tasks in the due bucket ready.
+The bucket array costs 2 KiB on the STM32. A task that becomes ready can
+preempt a lower-priority task.
+
+```sh
+make test sleep
+python3 tools/run_ram_test.py sleep
+```
+
+Host tests cover shared wake ticks, bucket reuse, counter wraparound, and
+invalid delays. The RAM demo checks 1-, 7-, 255-, and 3-tick sleeps while a
+lower-priority task spins. Timing is measured in scheduler ticks.

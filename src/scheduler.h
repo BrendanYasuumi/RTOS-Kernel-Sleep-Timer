@@ -5,14 +5,31 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "rtos.h"
+
 struct task {
     uint32_t *stack;
     unsigned priority;
-    bool waiting_for_tick;
+    bool sleeping;
+    struct task *sleep_next;
+};
+
+enum { SLEEP_WHEEL_SLOTS = RTOS_MAX_SLEEP_TICKS + 1u };
+
+struct sleep_bucket {
+    struct task *head;
+    struct task *tail;
+};
+
+struct sleep_wheel {
+    volatile uint32_t tick;
+    struct sleep_bucket buckets[SLEEP_WHEEL_SLOTS];
 };
 
 /* Returns count if no task is ready. Starts after current to rotate ties. */
 size_t scheduler_pick(const struct task *tasks, size_t count, size_t current);
-void scheduler_tick(struct task *tasks, size_t count);
+/* The port serializes calls that change the wheel or task states. */
+bool scheduler_sleep(struct sleep_wheel *wheel, struct task *task, uint32_t ticks);
+void scheduler_tick(struct sleep_wheel *wheel);
 
 #endif

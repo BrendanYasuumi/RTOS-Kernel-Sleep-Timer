@@ -19,17 +19,18 @@ KERNEL_SOURCES = src/kernel.c src/scheduler.c src/context.S
 KERNEL_HEADERS = include/rtos.h src/scheduler.h
 COOP_SOURCES = demo/cooperative.c tests/context_registers.S
 
-.PHONY: firmware ram-demo cooperative preemptive test
+.PHONY: firmware ram-demo cooperative preemptive sleep test
 firmware: build/bringup.bin
 ram-demo: build/bringup-ram.bin
 cooperative: build/cooperative-ram.bin
 preemptive: build/preemptive-ram.bin
+sleep: build/sleep-ram.bin
 test: build/scheduler-test
 	./build/scheduler-test
 
-build/scheduler-test: tests/scheduler_test.c src/scheduler.c src/scheduler.h
+build/scheduler-test: tests/scheduler_test.c src/scheduler.c $(KERNEL_HEADERS)
 	mkdir -p build
-	$(CC) -std=c11 -Wall -Wextra -Werror -Isrc tests/scheduler_test.c src/scheduler.c -o $@
+	$(CC) -std=c11 -Wall -Wextra -Werror -Iinclude -Isrc tests/scheduler_test.c src/scheduler.c -o $@
 
 build/bringup.elf: $(SOURCES) $(FLASH_LINKER) Makefile
 	mkdir -p build
@@ -49,8 +50,8 @@ build/cooperative-ram.elf: $(COOP_SOURCES) $(KERNEL_SOURCES) $(KERNEL_HEADERS) $
 	"$(ARM_CC)" $(ARM_FLAGS) -Iinclude $(COOP_SOURCES) $(KERNEL_SOURCES) $(STARTUP_SOURCES) \
 	    -Tbuild/ram.ld --specs=nosys.specs -Wl,--gc-sections -o $@
 
-build/preemptive-ram.elf: demo/preemptive.c $(KERNEL_SOURCES) $(KERNEL_HEADERS) $(STARTUP_SOURCES) build/ram.ld Makefile
-	"$(ARM_CC)" $(ARM_FLAGS) -Iinclude demo/preemptive.c $(KERNEL_SOURCES) $(STARTUP_SOURCES) \
+build/preemptive-ram.elf build/sleep-ram.elf: build/%-ram.elf: demo/%.c $(KERNEL_SOURCES) $(KERNEL_HEADERS) $(STARTUP_SOURCES) build/ram.ld Makefile
+	"$(ARM_CC)" $(ARM_FLAGS) -Iinclude $< $(KERNEL_SOURCES) $(STARTUP_SOURCES) \
 	    -Tbuild/ram.ld --specs=nosys.specs -Wl,--gc-sections -o $@
 
 build/%.bin: build/%.elf

@@ -7,6 +7,8 @@
 
 typedef void (*rtos_entry_t)(void *);
 
+#define RTOS_MAX_SLEEP_TICKS 255u
+
 enum rtos_mode { RTOS_COOPERATIVE, RTOS_PREEMPTIVE };
 
 /* Register before starting. Priority 0 is reserved for the idle task. */
@@ -19,7 +21,11 @@ _Noreturn void rtos_start(enum rtos_mode mode);
 /* Call from task context with interrupts enabled. */
 void rtos_yield(void);
 
-/* In preemptive mode, block the current task until the next SysTick. */
+/* Block the current task for 1–RTOS_MAX_SLEEP_TICKS in preemptive mode. */
+bool rtos_sleep(uint32_t ticks);
+uint32_t rtos_tick_count(void);
+
+/* Block until the next SysTick. */
 bool rtos_wait_for_tick(void);
 
 #endif
